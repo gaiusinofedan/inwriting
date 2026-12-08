@@ -902,6 +902,88 @@ small {
 #fmt button:hover {
     color: var(--accent);
 }
+#fmt button[data-more] { display: none; }
+@media (max-width: 800px), (hover: none), (pointer: coarse) {
+    #fmt {
+        left: 50%;
+        right: auto;
+        bottom: max(12px, env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        flex-wrap: nowrap;
+        justify-content: center;
+        width: max-content;
+        max-width: calc(100vw - 24px);
+        overflow-x: visible;
+        overflow-y: hidden;
+        box-sizing: border-box;
+    }
+    #fmt button { flex: 0 0 auto; min-width: 38px; padding: 8px 9px; }
+    #fmt button[data-f="q"],
+    #fmt button[data-f="l"],
+    #fmt button[data-f="o"],
+    #fmt button[data-f="c"],
+    #fmt button[data-f="p"],
+    #fmt button[data-f="a"],
+    #fmt button[data-f="t"],
+    #fmt button[data-f="s"] { display: none; }
+    #fmt button[data-more] {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 38px;
+        font-size: 18px;
+        letter-spacing: 1px;
+    }
+}
+#markdownContextMenu {
+    position: fixed;
+    z-index: 60;
+    display: none;
+    width: 208px;
+    max-height: min(416px, calc(100vh - 16px));
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: 0 12px 36px #0006;
+}
+#markdownContextMenu.open { display: grid; }
+#markdownContextMenu.more-only button[data-f="b"],
+#markdownContextMenu.more-only button[data-f="i"],
+#markdownContextMenu.more-only button[data-f="u"],
+#markdownContextMenu.more-only button[data-f="h"] { display: none; }
+#markdownContextMenu button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    width: 100%;
+    min-height: 34px;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+#markdownContextMenu button:hover,
+#markdownContextMenu button:focus-visible { background: var(--line); outline: none; }
+#markdownContextMenu .context-icon {
+    display: inline-flex;
+    flex: 0 0 22px;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-family: Inter, system-ui, sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+}
+#markdownContextMenu .context-label { flex: 1; }
+#markdownContextMenu small { color: var(--muted); font: inherit; font-size: 11px; }
 #rd {
     position: absolute;
     left: 0;

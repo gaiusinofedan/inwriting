@@ -4403,8 +4403,14 @@ setSideOpen(innerWidth > 800);
   });
   function format(action) {
     if (source.readOnly) return;
+    const savedRange = contextRange;
+    contextRange = null;
     rich.focus();
     const selection = getSelection();
+    if (savedRange && rich.contains(savedRange.commonAncestorContainer)) {
+      selection.removeAllRanges();
+      selection.addRange(savedRange);
+    }
     const selectedText = selection ? selection.toString() : "";
     if (action === "h") document.execCommand("formatBlock", false, "h2");
     else if (action === "q") document.execCommand("formatBlock", false, "blockquote");
@@ -4452,6 +4458,67 @@ setSideOpen(innerWidth > 800);
     else document.execCommand(({ b: "bold", i: "italic", x: "strikeThrough", l: "insertUnorderedList", o: "insertOrderedList" })[action]);
     saveMarkdown();
   }
+  let contextRange = null;
+  const contextMenu = document.createElement("div");
+  contextMenu.id = "markdownContextMenu";
+  contextMenu.setAttribute("role", "menu");
+  contextMenu.setAttribute("aria-label", "Markdown formatting");
+  contextMenu.innerHTML = [
+    ["b", "Bold", "⌘B", "<strong>B</strong>"], ["i", "Italic", "⌘I", "<em>I</em>"], ["u", "Underline", "⌘U", "<u>U</u>"],
+    ["h", "Heading", "", "H"], ["q", "Block quote", "", "❝"], ["l", "Bulleted list", "", "☷"],
+    ["o", "Numbered list", "", "1."], ["c", "Inline code", "", "&lt;/&gt;"], ["p", "Code block", "", "▤"],
+    ["a", "Insert link", "", "↗"], ["t", "Insert table", "", "▦"], ["s", "Scene break", "", "⁂"],
+  ].map(([action, label, shortcut, icon]) => `<button type="button" role="menuitem" data-f="${action}"><span class="context-icon" aria-hidden="true">${icon}</span><span class="context-label">${label}</span><small>${shortcut}</small></button>`).join("");
+  document.body.append(contextMenu);
+  function closeContextMenu() {
+    contextMenu.classList.remove("open");
+    contextMenu.classList.remove("more-only");
+    contextMenu.setAttribute("aria-hidden", "true");
+  }
+  function rememberRichSelection() {
+    const selection = getSelection();
+    contextRange = selection?.rangeCount && rich.contains(selection.anchorNode)
+      ? selection.getRangeAt(0).cloneRange()
+      : null;
+  }
+  function openContextMenuAt(x, y, moreOnly = false) {
+    contextMenu.style.left = "0px";
+    contextMenu.style.top = "0px";
+    contextMenu.classList.toggle("more-only", moreOnly);
+    contextMenu.classList.add("open");
+    contextMenu.setAttribute("aria-hidden", "false");
+    const rect = contextMenu.getBoundingClientRect(), gap = 8;
+    contextMenu.style.left = `${Math.max(gap, Math.min(x, innerWidth - rect.width - gap))}px`;
+    contextMenu.style.top = `${Math.max(gap, Math.min(y, innerHeight - rect.height - gap))}px`;
+  }
+  rich.addEventListener("contextmenu", (event) => {
+    if (source.readOnly || review || rich.contentEditable !== "true") return;
+    event.preventDefault();
+    rememberRichSelection();
+    openContextMenuAt(event.clientX, event.clientY);
+  });
+  contextMenu.addEventListener("mousedown", (event) => event.preventDefault());
+  contextMenu.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-f]");
+    if (!button) return;
+    closeContextMenu();
+    format(button.dataset.f);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!contextMenu.contains(event.target)) closeContextMenu();
+  });
+  function openMoreMenu(button) {
+    rememberRichSelection();
+    const rect = button.getBoundingClientRect();
+    openContextMenuAt(rect.right, rect.top - 8, true);
+  }
+  function runToolbarAction(button) {
+    if (button.hasAttribute("data-more")) openMoreMenu(button);
+    else format(button.dataset.f);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeContextMenu();
+  });
   function linkifyTypedUrl() {
     const selection = getSelection();
     const node = selection?.anchorNode;
@@ -4494,17 +4561,18 @@ setSideOpen(innerWidth > 800);
   bar.addEventListener("click", (event) => {
     if (Date.now() < ignoreClickUntil) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     const button = event.target.closest("button[data-f]");
-    if (!button) return;
+    const moreButton = event.target.closest("button[data-more]");
+    if (!button && !moreButton) return;
     event.stopImmediatePropagation();
-    format(button.dataset.f);
+    runToolbarAction(button || moreButton);
   }, true);
   bar.addEventListener("touchend", (event) => {
-    const button = event.target.closest("button[data-f]");
+    const button = event.target.closest("button[data-f], button[data-more]");
     if (!button) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     ignoreClickUntil = Date.now() + 700;
-    format(button.dataset.f);
+    runToolbarAction(button);
   }, { capture: true, passive: false });
   rich.addEventListener("keydown", (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
@@ -4514,12 +4582,40 @@ setSideOpen(innerWidth > 800);
     format(action);
   });
   rich.addEventListener("beforeinput", (event) => { if (review || source.readOnly) event.preventDefault(); });
-  document.addEventListener("selectionchange", () => {
+  let selectionTimer = 0, pointerSelecting = false;
+  function syncRichSelectionToolbar() {
+    if (!document.documentElement.classList.contains("rich-mode")) return;
     const selection = getSelection();
-    const selected = document.activeElement === rich && selection && !selection.isCollapsed && rich.contains(selection.anchorNode);
-    if (selected) syncSelection();
-    setTimeout(() => bar.classList.toggle("show", !!selected), 0);
+    const selected = document.activeElement === rich && !source.readOnly && !review &&
+      selection && !selection.isCollapsed && rich.contains(selection.anchorNode) &&
+      rich.contains(selection.focusNode);
+    if (selected) {
+      // Mapping the visible selection to Markdown offsets scans the full note.
+      // Do that once after selection settles, not for every drag event.
+      syncSelection();
+      if (!bar.classList.contains("show")) bar.classList.add("show");
+    } else if (!pointerSelecting && bar.classList.contains("show")) {
+      bar.classList.remove("show");
+    }
+  }
+  function scheduleRichSelectionSync(delay = 90) {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(syncRichSelectionToolbar, delay);
+  }
+  document.addEventListener("selectionchange", () => {
+    if (!document.documentElement.classList.contains("rich-mode")) return;
+    scheduleRichSelectionSync();
   }, true);
+  rich.addEventListener("pointerdown", (event) => {
+    if (event.button === 0) pointerSelecting = true;
+  });
+  document.addEventListener("pointerup", () => {
+    if (!pointerSelecting) return;
+    pointerSelecting = false;
+    scheduleRichSelectionSync(40);
+  });
+  rich.addEventListener("keyup", () => scheduleRichSelectionSync(0));
+  rich.addEventListener("input", () => scheduleRichSelectionSync());
   document.documentElement.classList.add("rich-mode");
   showMarkdown();
   applyRO();
@@ -4638,6 +4734,7 @@ setSideOpen(innerWidth > 800);
     bar.style.bottom = "56px";
   }
   function sync() {
+    if (document.documentElement.classList.contains("rich-mode")) return;
     if (document.activeElement === b) {
       ls = b.selectionStart;
       le = b.selectionEnd;
