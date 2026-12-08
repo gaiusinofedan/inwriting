@@ -2837,6 +2837,7 @@ async function put(id) {
           .update({
             title: it.title || null,
             text: it.text || null,
+            parent: it.parent || null,
             updated_at: it.updatedAt,
             last_editor: me,
           })
