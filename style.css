@@ -886,6 +886,9 @@ small {
     border-radius: 12px;
     box-shadow: 0 8px 30px #000a;
     z-index: 28;
+    max-width: calc(100vw - 24px);
+    flex-wrap: wrap;
+    justify-content: center;
 }
 #fmt.show {
     display: flex;
@@ -1039,7 +1042,11 @@ small {
 #rd a {
     color: var(--accent);
     text-decoration: underline;
+    text-decoration-thickness: .06em;
+    text-underline-offset: .14em;
+    overflow-wrap: anywhere;
 }
+#rd a:hover { color: var(--text); }
 html {
     overflow: hidden;
 }
@@ -1065,4 +1072,9 @@ body {
 #richBody table { width: 100%; border-collapse: collapse; font-size: .8em; }
 #richBody th, #richBody td { border: 1px solid var(--line); padding: .35em .55em; text-align: left; }
 #richBody img { max-width: 100%; height: auto; }
-#richBody a { color: var(--accent); }
+#richBody a { color: var(--accent); text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .14em; overflow-wrap: anywhere; }
+#richBody a:hover { color: var(--text); }
+#richBody strong, #richBody b { font-weight: 700; }
+#richBody .task-list-item { list-style: none; }
+#richBody .task-list-item input[type="checkbox"] { margin: 0 .5em 0 -1.5em; accent-color: var(--accent); }
+#richBody td, #richBody th { min-width: 4em; }

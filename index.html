@@ -47,7 +47,7 @@
             rel="stylesheet"
             href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=EB+Garamond:ital@0;1&family=Lora:ital@0;1&family=Crimson+Pro:ital@0;1&family=Libre+Baskerville:ital@0;1&family=Spectral:ital@0;1&family=Newsreader:ital@0;1&family=Playfair+Display:ital@0;1&family=Literata:ital@0;1&family=Courier+Prime:ital@0;1&family=IBM+Plex+Mono&family=Inter:wght@400;500&display=swap"
         />
-        <link rel="stylesheet" href="style.css?v=download-modal-center" />
+        <link rel="stylesheet" href="style.css?v=20261208-markdown-paste-links" />
     </head>
     <body>
         <div id="login">
@@ -86,6 +86,13 @@
                     <div id="people"></div>
                     <label>Link access</label>
                     <div class="r"><span id="linkRole"></span></div>
+                    <label>Public link</label>
+                    <div class="r">
+                        <input type="text" id="shPublicLink" readonly placeholder="No public link yet" />
+                        <button id="shPublicAction">Create link</button>
+                        <button id="shPublicCopy" disabled>Copy link</button>
+                    </div>
+                    <small>Anyone with this link can view this note without signing in. You can revoke it anytime.</small>
                     <div class="r" style="margin-top: 8px">
                         <input type="text" id="shLink" readonly /><button
                             id="shCopy"
@@ -182,8 +189,15 @@
             <div id="fmt">
                 <button data-f="b" title="Bold"><b>B</b></button
                 ><button data-f="i" title="Italic"><i>I</i></button
+                ><button data-f="u" title="Underline"><u>U</u></button
                 ><button data-f="h" title="Heading">H</button
                 ><button data-f="q" title="Quote">❝</button
+                ><button data-f="l" title="Bulleted list">• List</button
+                ><button data-f="o" title="Numbered list">1. List</button
+                ><button data-f="c" title="Inline code">&lt;/&gt;</button
+                ><button data-f="p" title="Code block">Code</button
+                ><button data-f="a" title="Insert link">Link</button
+                ><button data-f="t" title="Insert table">Table</button
                 ><button data-f="s" title="Scene break">⁂</button>
             </div>
             <footer id="ft">
@@ -261,6 +275,6 @@
                 </div>
             </div>
         </div>
-        <script src="script.js"></script>
+        <script src="script.js?v=20261208-markdown-paste-links"></script>
     </body>
 </html>

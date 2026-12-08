@@ -2551,6 +2551,7 @@ let sb = null,
   srv = new Map(),
   presCh = null,
   presId = null,
+  publicMode = false,
   anns = new Map(),
   review = false,
   pend = null,
@@ -3333,6 +3334,7 @@ function afterRemote() {
     !saveT &&
     (it.updatedAt || 0) !== loadedAt &&
     document.activeElement !== $("body") &&
+    document.activeElement !== $("richBody") &&
     document.activeElement !== $("title")
   )
     loadDoc(cur);
@@ -3416,6 +3418,38 @@ async function handleLink() {
     await refetchAll();
   }
   if (items.has(id)) await openDoc(id);
+}
+async function openPublicNote(token) {
+  publicMode = true;
+  $("login").style.display = "none";
+  $("side").classList.remove("open");
+  $("side").style.display = "none";
+  $("menuBtn").style.display = "none";
+  $("shareBtn").style.display = "none";
+  $("revBtn").style.display = "none";
+  $("hisBtn").style.display = "none";
+  $("focusBtn").style.display = "none";
+  $("copyBtn").style.display = "none";
+  $("setBtn").style.display = "none";
+  $("fmt").style.display = "none";
+  document.documentElement.classList.add("public-share-view");
+  const { data, error } = await sb.rpc("get_public_note", { p_token: token });
+  const note = Array.isArray(data) ? data[0] : data;
+  if (error || !note) {
+    const id = "public-link-error";
+    items = new Map([[id, { type: "doc", title: "Shared note unavailable", text: "This public link may have been revoked or is invalid.", owner: "public", updatedAt: Date.now() }]]);
+    cur = id;
+    loadDoc(id);
+    applyRO();
+    status("Link unavailable");
+    return;
+  }
+  const id = "public-link";
+  items = new Map([[id, { type: "doc", title: note.title || "", text: note.text || "", owner: "public", updatedAt: Date.now() }]]);
+  cur = id;
+  loadDoc(id);
+  applyRO();
+  status("Public view");
 }
 function loadLocal() {
   try {
@@ -3859,7 +3893,7 @@ $("annX").onclick = () => {
   showCompose();
 };
 document.addEventListener("selectionchange", () => {
-  if (!review || document.activeElement !== $("body")) return;
+  if (!review || ![$("body"), $("richBody")].includes(document.activeElement)) return;
   const b = $("body"),
     s = b.selectionStart,
     e = b.selectionEnd;
@@ -4003,6 +4037,7 @@ $("hist").onclick = (e) => {
 
 /* ---------- sharing ---------- */
 let shareId = null;
+let activePublicToken = "";
 async function openShare(id) {
   await flush();
   const it = items.get(id);
@@ -4022,9 +4057,24 @@ async function openShare(id) {
   if (own) {
     $("linkRole").value = it.linkRole || "";
     $("shLink").value = location.origin + "/#n=" + id;
+    await renderPublicShare();
     renderShares();
   }
   $("share").style.display = "flex";
+}
+async function renderPublicShare() {
+  activePublicToken = "";
+  $("shPublicLink").value = "";
+  $("shPublicCopy").disabled = true;
+  $("shPublicAction").textContent = "Create link";
+  const { data, error } = await sb.rpc("get_public_note_share_token", { p_note_id: shareId });
+  const token = typeof data === "string" ? data : Array.isArray(data) ? data[0] : data?.get_public_note_share_token;
+  if (!error && token) {
+    activePublicToken = token;
+    $("shPublicLink").value = location.origin + location.pathname + "#p=" + token;
+    $("shPublicCopy").disabled = false;
+    $("shPublicAction").textContent = "Revoke link";
+  }
 }
 async function renderShares() {
   const { data } = await sb
@@ -4112,6 +4162,48 @@ $("linkRole").onchange = async () => {
       ? "Anyone signed in with the link can open it."
       : "Link access is off.";
 };
+$("shPublicAction").onclick = async () => {
+  if (!shareId || !uid) return;
+  const action = $("shPublicAction");
+  action.disabled = true;
+  const result = activePublicToken
+    ? await sb.rpc("revoke_public_note_share", { p_note_id: shareId })
+    : await sb.rpc("create_public_note_share", { p_note_id: shareId });
+  action.disabled = false;
+  if (result.error) {
+    $("shMsg").textContent = "Couldn't update public link. Apply the public sharing database migration, then try again.";
+    return;
+  }
+  if (activePublicToken) {
+    activePublicToken = "";
+    $("shPublicLink").value = "";
+    $("shPublicCopy").disabled = true;
+    action.textContent = "Create link";
+    $("shMsg").textContent = "Public link revoked.";
+  } else {
+    const token = typeof result.data === "string" ? result.data : Array.isArray(result.data) ? result.data[0] : result.data?.create_public_note_share;
+    if (!token) {
+      $("shMsg").textContent = "The server didn't return a public link token.";
+      return;
+    }
+    activePublicToken = token;
+    $("shPublicLink").value = location.origin + location.pathname + "#p=" + token;
+    $("shPublicCopy").disabled = false;
+    action.textContent = "Revoke link";
+    $("shMsg").textContent = "Public link created. Anyone with it can view this note.";
+  }
+};
+$("shPublicCopy").onclick = async () => {
+  const link = $("shPublicLink").value;
+  if (!link) return;
+  try {
+    await navigator.clipboard.writeText(link);
+  } catch (e) {
+    $("shPublicLink").select();
+    document.execCommand("copy");
+  }
+  $("shMsg").textContent = "Public link copied.";
+};
 $("shCopy").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("shLink").value);
@@ -4153,6 +4245,11 @@ setSideOpen(innerWidth > 800);
 (async () => {
   if (CFG.url.startsWith("http") && window.supabase) {
     sb = supabase.createClient(CFG.url, CFG.key);
+    const publicToken = location.hash.startsWith("#p=") ? location.hash.slice(3) : "";
+    if (publicToken) {
+      await openPublicNote(publicToken);
+      return;
+    }
     const { data } = await sb.auth.getSession();
     if (data.session) {
       if (!uid) startCloud(data.session);
@@ -4169,43 +4266,233 @@ setSideOpen(innerWidth > 800);
   const source = $("body"), rich = $("richBody"), bar = $("fmt");
   const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-" });
   if (window.turndownPluginGfm) converter.use(window.turndownPluginGfm.gfm);
+  converter.addRule("bold", {
+    filter: (node) => {
+      if (["B", "STRONG"].includes(node.nodeName)) return true;
+      if (node.nodeName !== "SPAN") return false;
+      const weight = node.style.fontWeight;
+      return weight === "bold" || Number(weight) >= 600;
+    },
+    replacement: (text) => text ? `**${text}**` : "",
+  });
   converter.addRule("strikethrough", { filter: ["del", "s", "strike"], replacement: (text) => "~~" + text + "~~" });
+  converter.addRule("underline", { filter: ["u"], replacement: (text) => "<u>" + text + "</u>" });
   let syncing = false;
   function showMarkdown() {
     if (syncing) return;
     const html = marked.parse(source.value || "", { gfm: true, breaks: false });
-    rich.innerHTML = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
+    const safe = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
+    if (rich.innerHTML !== safe) rich.innerHTML = safe;
     rich.querySelectorAll("a[href]").forEach((a) => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
   }
   function saveMarkdown() {
     syncing = true;
-    source.value = converter.turndown(rich.innerHTML).replace(/\n{3,}/g, "\n\n");
+    source.value = converter.turndown(rich.innerHTML).replace(/\n{3,}/g, "\n\n").trimEnd();
+    // Do not rebuild the editable DOM here: doing so resets the caret each keystroke.
     source.dispatchEvent(new Event("input", { bubbles: true }));
     syncing = false;
+  }
+  function markdownLike(text) {
+    return /(?:^|\n)\s{0,3}(?:#{1,6}\s|>\s?|[-+*]\s+|\d+\.\s+|```|~~~)|\*\*\S[\s\S]*?\S\*\*|(?<!\*)\*\S[^\n]*?\S\*(?!\*)|__\S[\s\S]*?\S__|~~\S[\s\S]*?\S~~|`[^`\n]+`|\[[^\]\n]+\]\([^\s)]+\)|!\[[^\]]*\]\([^\s)]+\)|(?:^|\n)\s*\|?.+\|.+\|?\s*(?:\n|$)/.test(text);
+  }
+  function insertPasteHtml(html) {
+    const template = document.createElement("template");
+    template.innerHTML = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
+    template.content.querySelectorAll("a[href]").forEach((a) => {
+      try {
+        const url = new URL(a.getAttribute("href"), location.href);
+        if (!["http:", "https:", "mailto:"].includes(url.protocol)) {
+          a.removeAttribute("href");
+          return;
+        }
+        a.href = url.href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      } catch (e) { a.removeAttribute("href"); }
+    });
+    const selection = getSelection();
+    if (!selection || !selection.rangeCount || !rich.contains(selection.anchorNode)) {
+      rich.focus();
+      const range = document.createRange();
+      range.selectNodeContents(rich);
+      range.collapse(false);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    const range = selection.getRangeAt(0);
+    range.deleteContents();
+    const nodes = [...template.content.childNodes];
+    range.insertNode(template.content);
+    if (nodes.length) {
+      range.setStartAfter(nodes[nodes.length - 1]);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    saveMarkdown();
+  }
+  function visibleSourceMap() {
+    const text = source.value, map = [];
+    let i = 0, lineStart = true;
+    while (i < text.length) {
+      if (lineStart) {
+        const prefix = /^(?: {0,3}(?:#{1,6}\s+|>\s?|[-+*]\s+|\d+\.\s+))/.exec(text.slice(i));
+        if (prefix) i += prefix[0].length;
+        lineStart = false;
+      }
+      if (text[i] === "[" && !text.startsWith("![", i)) {
+        const close = text.indexOf("](", i + 1), end = close < 0 ? -1 : text.indexOf(")", close + 2);
+        if (end >= 0) {
+          i++;
+          while (i < close) map.push(i++);
+          i = end + 1;
+          continue;
+        }
+      }
+      const marker = /^(?:\*{1,3}|_{1,3}|~~|`{1,3})/.exec(text.slice(i));
+      if (marker) { i += marker[0].length; continue; }
+      const ch = text[i];
+      map.push(i++);
+      if (ch === "\n") lineStart = true;
+    }
+    map.push(text.length);
+    return map;
+  }
+  function sourceOffset(node, offset) {
+    const range = document.createRange();
+    range.selectNodeContents(rich);
+    try { range.setEnd(node, offset); } catch (e) { return source.value.length; }
+    return visibleSourceMap()[range.toString().length] ?? source.value.length;
+  }
+  function syncSelection() {
+    const sel = getSelection();
+    if (!sel || !sel.anchorNode || !rich.contains(sel.anchorNode)) return;
+    source.selectionStart = sourceOffset(sel.anchorNode, sel.anchorOffset);
+    source.selectionEnd = sourceOffset(sel.focusNode, sel.focusOffset);
   }
   const oldLoadDoc = loadDoc;
   loadDoc = function (id) { oldLoadDoc(id); showMarkdown(); };
   const oldSetBody = setBody;
   setBody = function (value) { oldSetBody(value); showMarkdown(); };
+  const originalAfterRemote = afterRemote;
+  afterRemote = function () {
+    const focused = document.activeElement === rich;
+    originalAfterRemote();
+    if (!focused) showMarkdown();
+  };
   const oldApplyRO = applyRO;
-  applyRO = function () { oldApplyRO(); rich.contentEditable = source.readOnly ? "false" : "true"; };
+  applyRO = function () { oldApplyRO(); rich.contentEditable = source.readOnly && !review ? "false" : "true"; };
   const nativeFocus = source.focus.bind(source);
   source.focus = function (options) { if (document.documentElement.classList.contains("rich-mode")) rich.focus(options); else nativeFocus(options); };
   rich.addEventListener("input", saveMarkdown);
+  rich.addEventListener("keyup", syncSelection);
+  rich.addEventListener("mouseup", syncSelection);
+  rich.addEventListener("touchend", syncSelection, { passive: true });
   rich.addEventListener("paste", (event) => {
     event.preventDefault();
-    document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+    const clipboard = event.clipboardData;
+    const text = clipboard?.getData("text/plain") || "";
+    const html = clipboard?.getData("text/html") || "";
+    if (text && markdownLike(text)) {
+      insertPasteHtml(marked.parse(text, { gfm: true, breaks: false }));
+    } else if (html) {
+      insertPasteHtml(html);
+    } else if (text) {
+      insertPasteHtml(marked.parse(text, { gfm: true, breaks: false }));
+    }
   });
   function format(action) {
     if (source.readOnly) return;
     rich.focus();
+    const selection = getSelection();
+    const selectedText = selection ? selection.toString() : "";
     if (action === "h") document.execCommand("formatBlock", false, "h2");
     else if (action === "q") document.execCommand("formatBlock", false, "blockquote");
     else if (action === "s") document.execCommand("insertHTML", false, "<hr>");
-    else document.execCommand(({ b: "bold", i: "italic", x: "strikeThrough", u: "insertUnorderedList", o: "insertOrderedList" })[action]);
+    else if (action === "u") document.execCommand("underline");
+    else if (action === "c") {
+      const code = document.createElement("code");
+      code.textContent = selectedText || "code";
+      if (selection && selection.rangeCount) {
+        const range = selection.getRangeAt(0);
+        range.deleteContents();
+        range.insertNode(code);
+        range.selectNodeContents(code);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else document.execCommand("insertHTML", false, code.outerHTML);
+    } else if (action === "p") {
+      const pre = document.createElement("pre"), code = document.createElement("code");
+      code.textContent = selectedText || "code";
+      pre.append(code);
+      if (selection && selection.rangeCount) {
+        const range = selection.getRangeAt(0);
+        range.deleteContents();
+        range.insertNode(pre);
+        range.setStart(code.firstChild, code.textContent.length);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else document.execCommand("insertHTML", false, pre.outerHTML);
+    } else if (action === "a") {
+      const href = prompt("Link URL");
+      if (href) {
+        try {
+          const url = new URL(href, location.href);
+          if (["http:", "https:", "mailto:"].includes(url.protocol)) {
+            document.execCommand("createLink", false, url.href);
+            rich.querySelectorAll("a[href]").forEach((a) => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
+          }
+        } catch (e) {}
+      }
+    } else if (action === "t") {
+      document.execCommand("insertHTML", false,
+        "<table><thead><tr><th>Column 1</th><th>Column 2</th></tr></thead><tbody><tr><td></td><td></td></tr></tbody></table><p><br></p>");
+    }
+    else document.execCommand(({ b: "bold", i: "italic", x: "strikeThrough", l: "insertUnorderedList", o: "insertOrderedList" })[action]);
     saveMarkdown();
   }
+  function linkifyTypedUrl() {
+    const selection = getSelection();
+    const node = selection?.anchorNode;
+    if (!node || node.nodeType !== Node.TEXT_NODE || selection.anchorOffset === 0) return false;
+    if (node.parentElement?.closest("a[href]")) return false;
+    const before = node.textContent.slice(0, selection.anchorOffset);
+    const match = /(?:^|\s)(https?:\/\/[^\s<>]+)(\s)$/.exec(before);
+    if (!match) return false;
+    const raw = match[1].replace(/[),.!?;:]+$/, "");
+    let url;
+    try { url = new URL(raw); } catch (e) { return false; }
+    if (!["http:", "https:"].includes(url.protocol)) return false;
+    const urlStart = match.index + match[0].indexOf(match[1]);
+    const trailingSpaceStart = selection.anchorOffset - 1;
+    const range = document.createRange();
+    range.setStart(node, urlStart);
+    range.setEnd(node, trailingSpaceStart);
+    const anchor = document.createElement("a");
+    anchor.href = url.href;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.textContent = raw;
+    range.deleteContents();
+    range.insertNode(anchor);
+    const tail = document.createTextNode(" ");
+    const punctuation = match[1].slice(raw.length);
+    tail.textContent = punctuation + " ";
+    anchor.after(tail);
+    range.setStart(tail, tail.textContent.length);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  }
+  rich.addEventListener("input", () => { if (linkifyTypedUrl()) saveMarkdown(); });
+  rich.addEventListener("click", (event) => {
+    if (!source.readOnly && event.target.closest("a[href]")) event.preventDefault();
+  });
+  let ignoreClickUntil = 0;
   bar.addEventListener("click", (event) => {
+    if (Date.now() < ignoreClickUntil) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     const button = event.target.closest("button[data-f]");
     if (!button) return;
     event.stopImmediatePropagation();
@@ -4216,20 +4503,23 @@ setSideOpen(innerWidth > 800);
     if (!button) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    ignoreClickUntil = Date.now() + 700;
     format(button.dataset.f);
   }, { capture: true, passive: false });
   rich.addEventListener("keydown", (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
     const action = event.key.toLowerCase();
-    if (action !== "b" && action !== "i") return;
+    if (!["b", "i", "u"].includes(action)) return;
     event.preventDefault();
     format(action);
   });
+  rich.addEventListener("beforeinput", (event) => { if (review || source.readOnly) event.preventDefault(); });
   document.addEventListener("selectionchange", () => {
     const selection = getSelection();
     const selected = document.activeElement === rich && selection && !selection.isCollapsed && rich.contains(selection.anchorNode);
+    if (selected) syncSelection();
     setTimeout(() => bar.classList.toggle("show", !!selected), 0);
-  });
+  }, true);
   document.documentElement.classList.add("rich-mode");
   showMarkdown();
   applyRO();
