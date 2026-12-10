@@ -1160,3 +1160,10 @@ body {
 #richBody .task-list-item { list-style: none; }
 #richBody .task-list-item input[type="checkbox"] { margin: 0 .5em 0 -1.5em; accent-color: var(--accent); }
 #richBody td, #richBody th { min-width: 4em; }
+::highlight(ann-0) { background: #e0a85c40; }
+::highlight(ann-1) { background: #6fb7d640; }
+::highlight(ann-2) { background: #c88bd640; }
+::highlight(ann-3) { background: #7fc79a40; }
+::highlight(ann-4) { background: #e07f7f40; }
+::highlight(ann-5) { background: #b5c46540; }
+::highlight(ann-on) { background: #e0a85caa; }
