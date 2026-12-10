@@ -3608,7 +3608,23 @@ function syncPos() {
       .then(() => {});
   }
 }
+function paintRich() {
+  if (!window.CSS || !CSS.highlights || !window.__richRanges) return;
+  [...PAL.keys()].forEach((i) => CSS.highlights.delete("ann-" + i));
+  CSS.highlights.delete("ann-on");
+  if (!anns.size || S.focus || !uid) return;
+  const rs = placed().filter((x) => x.r && !x.a.resolved && inThread(x.a));
+  const ranges = window.__richRanges(rs.map((x) => x.r));
+  const groups = {};
+  rs.forEach((x, i) => {
+    if (!ranges[i]) return;
+    const k = x.a.id === focusA ? "ann-on" : "ann-" + Math.max(0, PAL.indexOf(colorOf(x.a.author_id)));
+    (groups[k] = groups[k] || []).push(ranges[i]);
+  });
+  for (const k in groups) CSS.highlights.set(k, new Highlight(...groups[k]));
+}
 function renderHL() {
+  paintRich();
   const h = $("hl"),
     b = $("body");
   if (!anns.size || S.focus || !uid) {
@@ -3893,11 +3909,22 @@ $("annX").onclick = () => {
   replyTo = null;
   showCompose();
 };
+let selT = null;
 document.addEventListener("selectionchange", () => {
-  if (!review || ![$("body"), $("richBody")].includes(document.activeElement)) return;
-  const b = $("body"),
-    s = b.selectionStart,
-    e = b.selectionEnd;
+  if (!review) return;
+  clearTimeout(selT);
+  selT = setTimeout(onReviewSelection, 120);
+});
+function onReviewSelection() {
+  const rich = $("richBody"), sel = getSelection();
+  const useRich = document.documentElement.classList.contains("rich-mode") && window.__richSel;
+  const inRich = useRich && sel && sel.rangeCount && rich.contains(sel.anchorNode);
+  const inBody = !useRich && document.activeElement === $("body");
+  if (!inRich && !inBody) return; // e.g. focus moved into the comment box: keep pend as is
+  const b = $("body");
+  const rv = inRich ? window.__richSel() : { s: b.selectionStart, e: b.selectionEnd };
+  if (!rv) { pend = null; showCompose(); return; }
+  const { s, e } = rv;
   if (e > s) {
     replyTo = null;
     pend = { s, e };
@@ -3905,15 +3932,13 @@ document.addEventListener("selectionchange", () => {
   } else {
     pend = null;
     showCompose();
-    const hit = placed().find(
-      (x) => x.r && !x.a.resolved && s >= x.r[0] && s < x.r[1],
-    );
+    const hit = placed().find((x) => x.r && !x.a.resolved && s >= x.r[0] && s < x.r[1]);
     if (hit && focusA !== hit.a.id) {
       focusA = hit.a.id;
       renderAnns();
     }
   }
-});
+}
 $("revBtn").onclick = () => {
   review = !review;
   pend = null;
@@ -4281,10 +4306,13 @@ setSideOpen(innerWidth > 800);
   let syncing = false;
   function showMarkdown() {
     if (syncing) return;
+    const cs = getSelection();
+    if (review && cs && !cs.isCollapsed && rich.contains(cs.anchorNode)) return; // don't destroy an active selection
     const html = marked.parse(source.value || "", { gfm: true, breaks: false });
     const safe = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
     if (rich.innerHTML !== safe) rich.innerHTML = safe;
     rich.querySelectorAll("a[href]").forEach((a) => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
+    if (typeof paintRich === "function") paintRich();
   }
   function saveMarkdown() {
     syncing = true;
@@ -4371,6 +4399,90 @@ setSideOpen(innerWidth > 800);
     source.selectionStart = sourceOffset(sel.anchorNode, sel.anchorOffset);
     source.selectionEnd = sourceOffset(sel.focusNode, sel.focusOffset);
   }
+  /* ---- align rendered text nodes to Markdown source ---- */
+  const SKIP = "\\*_~`#>[]()!|-+ \t\n\r";
+  function leadLen(src, p) {
+    if (p !== 0 && src[p - 1] !== "\n") return 0;
+    const m = /^(?: {0,3}(?:#{1,6}[ \t]+|>[ \t]?|[-+*][ \t]+|\d+[.)][ \t]+|(?:`{3,}|~{3,})[^\n]*\n|\|[ \t]*))/.exec(src.slice(p, p + 200));
+    return m ? m[0].length : 0;
+  }
+  function alignText() {
+    const src = source.value, n = src.length, out = [];
+    const w = document.createTreeWalker(rich, NodeFilter.SHOW_TEXT);
+    let j = 0, node;
+    while ((node = w.nextNode())) {
+      const t = node.nodeValue, idx = new Array(t.length).fill(-1);
+      if (/^\s*$/.test(t) && t.includes("\n")) { out.push({ node, idx }); continue; }
+      for (let k = 0; k < t.length; k++) {
+        const c = t[k];
+        let p = j;
+        while (p < n) {
+          p += leadLen(src, p);
+          if (src[p] === c) break;
+          if (src[p] === "]" && src[p + 1] === "(") {
+            const e = src.indexOf(")", p + 2);
+            if (e < 0) break;
+            p = e + 1;
+            continue;
+          }
+          if (!SKIP.includes(src[p])) break;
+          p++;
+        }
+        if (p < n && src[p] === c) { idx[k] = p; j = p + 1; }
+        else {
+          const q = src.indexOf(c, j);
+          if (q >= 0 && q - j < 400) { idx[k] = q; j = q + 1; }
+        }
+      }
+      out.push({ node, idx });
+    }
+    return out;
+  }
+  // Current DOM selection -> {s,e} offsets in the Markdown source (caret => s===e)
+  window.__richSel = function () {
+    const sel = getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    if (sel.isCollapsed) {
+      const nd = sel.anchorNode;
+      if (!nd || nd.nodeType !== 3 || !rich.contains(nd)) return null;
+      const ent = alignText().find((x) => x.node === nd);
+      if (!ent) return null;
+      const k = sel.anchorOffset;
+      const i = ent.idx[k] >= 0 ? ent.idx[k] : k > 0 && ent.idx[k - 1] >= 0 ? ent.idx[k - 1] + 1 : -1;
+      return i < 0 ? null : { s: i, e: i };
+    }
+    const r = sel.getRangeAt(0);
+    if (!rich.contains(r.commonAncestorContainer)) return null;
+    let s = -1, e = -1;
+    for (const { node, idx } of alignText()) {
+      if (!r.intersectsNode(node)) continue;
+      const a = node === r.startContainer ? r.startOffset : 0;
+      const z = node === r.endContainer ? r.endOffset : node.nodeValue.length;
+      for (let k = a; k < z; k++) if (idx[k] >= 0) { if (s < 0) s = idx[k]; e = idx[k] + 1; }
+    }
+    if (s < 0) return null;
+    const v = source.value;
+    while (s < e && /\s/.test(v[s])) s++;
+    while (e > s && /\s/.test(v[e - 1])) e--;
+    return e > s ? { s, e } : null;
+  };
+  // Source ranges [[s,e],...] -> DOM Ranges (for highlighting)
+  window.__richRanges = function (list) {
+    const al = alignText();
+    return list.map(([s, e]) => {
+      let a = null, z = null;
+      for (const { node, idx } of al)
+        for (let k = 0; k < idx.length; k++) {
+          const i = idx[k];
+          if (i >= s && i < e) { if (!a) a = [node, k]; z = [node, k + 1]; }
+        }
+      if (!a) return null;
+      const r = document.createRange();
+      r.setStart(...a);
+      r.setEnd(...z);
+      return r;
+    });
+  };
   const oldLoadDoc = loadDoc;
   loadDoc = function (id) { oldLoadDoc(id); showMarkdown(); };
   const oldSetBody = setBody;
